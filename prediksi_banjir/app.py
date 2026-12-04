@@ -8,7 +8,7 @@ import time
 import os
 import json
 from streamlit_autorefresh import st_autorefresh
-from notification import send_notification, SEGMENT
+from notification import send_notification, SEGMENT, TARGET_ID, respons_terakhir
 from risk_engine import (assess_forecast, next_state, build_message, load_state, save_state,
                          classify_dasarian_total, AMBANG_BAHAYA_DASARIAN_MM, AMBANG_WASPADA_DASARIAN_MM,
                          Assessment)
@@ -476,7 +476,7 @@ def _catat(aksi, status, notif):
 def _ket_notif(kirim, sukses):
     if not kirim:
         return "Tidak dikirim (status tidak naik)"
-    return "Terkirim" if sukses else "GAGAL dikirim"
+    return "Diterima OneSignal" if sukses else "GAGAL (lihat respons OneSignal)"
 
 def page_panel_uji():
     st.markdown('<div style="padding:1.5rem 2rem;">', unsafe_allow_html=True)
@@ -490,11 +490,16 @@ def page_panel_uji():
             st.error("Kata sandi salah.")
         st.markdown('</div>', unsafe_allow_html=True)
         return
-    boleh_kirim = SEGMENT not in SEGMEN_PRODUKSI
-    st.markdown(f"Segmen OneSignal aktif: **{SEGMENT}**")
-    if not boleh_kirim:
-        st.error("Segmen ini mencakup pengguna sungguhan. Ganti ONESIGNAL_SEGMENT di secrets ke segmen uji (mis. Test Users) "
-                 "supaya tombol kirim aktif.")
+    produksi = (not TARGET_ID) and SEGMENT in SEGMEN_PRODUKSI
+    if TARGET_ID:
+        st.markdown("Target: **satu perangkat uji** (ONESIGNAL_TEST_SUBSCRIPTION_ID aktif). Notifikasi hanya ke perangkat ini.")
+    else:
+        st.markdown(f"Segmen OneSignal aktif: **{SEGMENT}**")
+    izin_semua = False
+    if produksi:
+        st.warning(f"Segmen '{SEGMENT}' mencakup semua pelanggan aplikasi. Notifikasi uji (berlabel [SIMULASI UJI]) akan masuk ke semuanya.")
+        izin_semua = st.checkbox("Saya paham, kirim notifikasi uji ke semua pelanggan", key="adm_izin_semua")
+    boleh_kirim = (not produksi) or izin_semua
     if st.session_state.get("sim_intensitas") is not None:
         st.warning("Simulasi sedang aktif di sesi ini. Pilih 'Tidak ada (pakai data BMKG asli)' lalu jalankan untuk mematikannya.")
     st.markdown(f"Status notifikasi tersimpan: **{load_state(NOTIF_STATE_FILE) or '(kosong)'}**")
@@ -518,7 +523,7 @@ def page_panel_uji():
         if tekan:
             judul, isi = build_message(CONTOH_NOTIF[level])
             ok = send_notification(judul, isi)
-            _catat(f"Kirim langsung: {level}", level, "Terkirim" if ok else "GAGAL dikirim")
+            _catat(f"Kirim langsung: {level}", level, "Diterima OneSignal" if ok else "GAGAL (lihat respons OneSignal)")
     if jalan:
         st.session_state.sim_intensitas = SKENARIO[pilih]
         try:
@@ -529,6 +534,8 @@ def page_panel_uji():
             _catat(f"Skenario: {pilih}", "-", f"Galat: {e}")
         st.rerun()
 
+    with st.expander("Respons OneSignal terakhir (untuk diagnosis)"):
+        st.code(respons_terakhir())
     st.markdown("**Catatan uji sesi ini** (tangkap layar tabel ini sebagai bukti)")
     log = st.session_state.get("log_uji", [])
     if log:
